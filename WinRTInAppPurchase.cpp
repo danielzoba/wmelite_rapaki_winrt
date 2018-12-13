@@ -65,6 +65,9 @@ private:
 	String^ productIDCopy;
 
 	TTextEncoding currEncoding = TEXT_ANSI;
+
+	// remember all store IDs for product IDs searched for
+	Map<String^, String^>^ productIdToStoreId = nullptr;
 };
 
 static WinRTInAppPurchase *instance = new WinRTInAppPurchase();
@@ -121,6 +124,7 @@ StoreContext^ WinRTInAppPurchase::WinRTGetStoreContext()
 	if (storeContext == nullptr)
 	{
 		storeContext = StoreContext::GetDefault();
+		productIdToStoreId = ref new Map<String^, String^>();
 	}
 
 	return storeContext;
@@ -208,6 +212,7 @@ void WinRTInAppPurchase::WinRTInAppListItems(const char *prodIdList)
 
 								StoreKit_AddValidProductCallback(onekey, name, desc, price, callbackObj);
 
+								productIdToStoreId->Insert(prodct->InAppOfferToken, prodct->StoreId);
 
 								itemFound = true;
 
@@ -294,7 +299,9 @@ void WinRTInAppPurchase::WinRTInAppPurchaseItem(const char* productId)
 {
 	productIDCopy = WinRTInAppConvertCString(productId);
 
-	storePurchaseResult = WinRTGetStoreContext()->RequestPurchaseAsync(productIDCopy);
+	String ^storeId = productIdToStoreId->Lookup(productIDCopy);
+	
+	storePurchaseResult = WinRTGetStoreContext()->RequestPurchaseAsync(storeId);
 
 	create_task(storePurchaseResult).then([this](StorePurchaseResult^ res) {
 		
