@@ -160,6 +160,9 @@ void WinRTInAppPurchase::WinRTInAppListItems(const char *prodIdList)
             int i = 0;
             int end = (int) strlen(prodIdListCopy);
             char onekey[4096];
+
+			// clear the map of tokens and store Ids when a new query is successful
+			productIdToStoreId->Clear();
     
             SDL_Log("Product keys to search: %s.\n", prodIdListCopy);
     
@@ -175,9 +178,9 @@ void WinRTInAppPurchase::WinRTInAppListItems(const char *prodIdList)
                 {
                     memcpy(onekey, &prodIdListCopy[start], (i - start));
     
-                    SDL_Log("One product key to search: %s.\n", onekey);
+                    SDL_Log("One product key (inAppToken) to search: %s.\n", onekey);
     
-                    String^ rtKey = WinRTInAppConvertCString(onekey);
+                    String^ rtInAppToken = WinRTInAppConvertCString(onekey);
     
                     try
                     {
@@ -195,7 +198,7 @@ void WinRTInAppPurchase::WinRTInAppListItems(const char *prodIdList)
 
 							auto prodct = result->Products->Lookup(id);
 
-							if (prodct->InAppOfferToken == rtKey)
+							if (prodct->InAppOfferToken == rtInAppToken)
 							{
 								StorePrice^ priceObj = prodct->Price;
 
@@ -212,6 +215,8 @@ void WinRTInAppPurchase::WinRTInAppListItems(const char *prodIdList)
 
 								StoreKit_AddValidProductCallback(onekey, name, desc, price, callbackObj);
 
+								// for later, need to remember the "StoreId" to every token, because it cannot be
+								// "reverse-queried" easily
 								productIdToStoreId->Insert(prodct->InAppOfferToken, prodct->StoreId);
 
 								itemFound = true;
@@ -241,40 +246,6 @@ void WinRTInAppPurchase::WinRTInAppListItems(const char *prodIdList)
                 start = i;
             }
     
-            // debug: print what we actually found
-
-#if 1
-
-            unsigned int productListSize;
-    
-            productListSize = result->Products->Size;
-    
-            SDL_Log("List of in app items found size: %u\n", productListSize);
-    
-            for (IIterator<IKeyValuePair<String^, StoreProduct^>^>^ iter = result->Products->First(); iter->HasCurrent; iter->MoveNext())
-            {
-                try
-                {
-    
-                    String^ id = iter->Current->Key;
-    
-                    char idCString[4096];
-    
-                    WinRTInAppConvertRTString(id, idCString, 4096);
-    
-                    SDL_Log("Associated StoreProduct name=%s found.\n", idCString);
-                }
-                catch (Platform::Exception^ exception)
-                {
-                    char chars[4096];
-                    WinRTInAppConvertRTString(exception->ToString(), chars, 4096);
-    
-                    SDL_Log("Error iterating store listing: %s.\n", chars);
-                }
-            }
-
-#endif
-
     		StoreKit_ReceiveProductsEndCallback(callbackObj);
     	}
 	}
@@ -299,105 +270,137 @@ void WinRTInAppPurchase::WinRTInAppPurchaseItem(const char* productId)
 {
 	productIDCopy = WinRTInAppConvertCString(productId);
 
-	String ^storeId = productIdToStoreId->Lookup(productIDCopy);
+	String ^storeId = nullptr;
 	
-	storePurchaseResult = WinRTGetStoreContext()->RequestPurchaseAsync(storeId);
-
-	create_task(storePurchaseResult).then([this](StorePurchaseResult^ res) {
-		
-		// do not call transaction_start() because only the purchased product will be added
-		// and the callback would erase the whole list of (restored) transactions
-		//
-		// leave that to the RestorePurchasedItems() method
-		
-	    if (res->ExtendedError.Value != S_OK)
-	    {
-	        SDL_Log("Error purchasing item: 0x%08x.\n", res->ExtendedError.Value);
-	        
-			// print out the exception string as well
-			char exChars[4096];
-			WinRTInAppConvertRTString(res->ExtendedError.Value.ToString(), exChars, 4096);
-
-			SDL_Log("Error string purchasing item: %s.\n", exChars);
-	    }
-	    else
-	    {
-            try {
-                char idCString[4096];
-                char transIDCString[4096];
-    
-                WinRTInAppConvertRTString(productIDCopy->ToString(), idCString, 4096);
-    
-                transIDCString[0] = 0;
-                strcat(transIDCString, "trID_");
-                strcat(transIDCString, idCString);
-                
-                switch (res->Status)
-                {
-                case StorePurchaseStatus::AlreadyPurchased:
-                    SDL_Log("You already bought this AddOn.");
-                    StoreKit_AddTransactionCallback(transIDCString, idCString, "purchased", callbackObj);
-                    break;
-                case StorePurchaseStatus::Succeeded:
-                    SDL_Log("AddOn purchase succesful.");
-                    StoreKit_AddTransactionCallback(transIDCString, idCString, "purchased", callbackObj);
-                    break;
-                case StorePurchaseStatus::NotPurchased:
-                    SDL_Log("AddOn purchase unsuccesful, status NotPurchased.");
-                    StoreKit_AddTransactionCallback(transIDCString, idCString, "failed", callbackObj);
-                    break;
-                case StorePurchaseStatus::NetworkError:
-                    SDL_Log("AddOn purchase unsuccesful, status NetworkError.");
-                    StoreKit_AddTransactionCallback(transIDCString, idCString, "failed", callbackObj);
-                    break;
-                case StorePurchaseStatus::ServerError:
-                    SDL_Log("AddOn purchase unsuccesful, status ServerError.");
-                    StoreKit_AddTransactionCallback(transIDCString, idCString, "failed", callbackObj);
-                    break;
-                default:
-                    break;
-                }
-            }
-            catch (Platform::Exception^ exception)
-            {
-                char chars[4096];
-                char idCString[4096];
-                char transIDCString[4096];
-    
-                WinRTInAppConvertRTString(exception->ToString(), chars, 4096);
-                WinRTInAppConvertRTString(productIDCopy->ToString(), idCString, 4096);
-    
-                transIDCString[0] = 0;
-                strcat(transIDCString, "trID_");
-                strcat(transIDCString, idCString);
-    
-                SDL_Log("Error purchasing item: %s.\n", chars);
-    
-                StoreKit_AddTransactionCallback(transIDCString, idCString, "failed", callbackObj);
-            }
-    
-            StoreKit_ReceiveTransactionsEndCallback(callbackObj);
-        }
+	try {
+		// exception is thrown if the mapping is not present
+		storeId = productIdToStoreId->Lookup(productIDCopy);
 	}
-	).then([this](task<void> t)
+	catch (Platform::Exception^ exception) {
+		// handle error
+		char exChars[4096];
+		WinRTInAppConvertRTString(exception->ToString(), exChars, 4096);
+
+		SDL_Log("Error thrown from trying to start purchase: %s.\n", exChars);
+	}
+
+	if (storeId != nullptr)
 	{
-		try {
-			t.get();
-			// .get() didn't throw, so we succeeded.
-		}
-		catch (Platform::Exception^ exception) {
-			// handle error
-			char exChars[4096];
-			WinRTInAppConvertRTString(exception->ToString(), exChars, 4096);
+		storePurchaseResult = WinRTGetStoreContext()->RequestPurchaseAsync(storeId);
 
-			SDL_Log("Error thrown from task purchasing an item: %s.\n", exChars);
-		}
+		create_task(storePurchaseResult).then([this](StorePurchaseResult^ res) {
 
-	});
+			// do not call transaction_start() because only the purchased product will be added
+			// and the callback would erase the whole list of (restored) transactions
+			//
+			// leave that to the RestorePurchasedItems() method
+
+			if (res->ExtendedError.Value != S_OK)
+			{
+				char idCString[4096];
+				char transIDCString[4096];
+				char exChars[4096];
+
+				SDL_Log("Error purchasing item: 0x%08x.\n", res->ExtendedError.Value);
+
+				// print out the exception string as well
+				WinRTInAppConvertRTString(res->ExtendedError.Value.ToString(), exChars, 4096);
+
+				SDL_Log("Error string purchasing item: %s.\n", exChars);
+
+				// send callback about generic failure
+				WinRTInAppConvertRTString(productIDCopy->ToString(), idCString, 4096);
+
+				transIDCString[0] = 0;
+				strcat(transIDCString, "trID_");
+				strcat(transIDCString, idCString);
+
+				StoreKit_AddTransactionCallback(transIDCString, idCString, "failed", callbackObj);
+			}
+			else
+			{
+				try {
+					char idCString[4096];
+					char transIDCString[4096];
+
+					WinRTInAppConvertRTString(productIDCopy->ToString(), idCString, 4096);
+
+					transIDCString[0] = 0;
+					strcat(transIDCString, "trID_");
+					strcat(transIDCString, idCString);
+
+					switch (res->Status)
+					{
+					case StorePurchaseStatus::AlreadyPurchased:
+						SDL_Log("You already bought this AddOn.");
+						StoreKit_AddTransactionCallback(transIDCString, idCString, "purchased", callbackObj);
+						break;
+					case StorePurchaseStatus::Succeeded:
+						SDL_Log("AddOn purchase succesful.");
+						StoreKit_AddTransactionCallback(transIDCString, idCString, "purchased", callbackObj);
+						break;
+					case StorePurchaseStatus::NotPurchased:
+						SDL_Log("AddOn purchase unsuccesful, status NotPurchased.");
+						StoreKit_AddTransactionCallback(transIDCString, idCString, "failed", callbackObj);
+						break;
+					case StorePurchaseStatus::NetworkError:
+						SDL_Log("AddOn purchase unsuccesful, status NetworkError.");
+						StoreKit_AddTransactionCallback(transIDCString, idCString, "failed", callbackObj);
+						break;
+					case StorePurchaseStatus::ServerError:
+						SDL_Log("AddOn purchase unsuccesful, status ServerError.");
+						StoreKit_AddTransactionCallback(transIDCString, idCString, "failed", callbackObj);
+						break;
+					default:
+						break;
+					}
+				}
+				catch (Platform::Exception^ exception)
+				{
+					char chars[4096];
+					char idCString[4096];
+					char transIDCString[4096];
+
+					WinRTInAppConvertRTString(exception->ToString(), chars, 4096);
+					WinRTInAppConvertRTString(productIDCopy->ToString(), idCString, 4096);
+
+					transIDCString[0] = 0;
+					strcat(transIDCString, "trID_");
+					strcat(transIDCString, idCString);
+
+					SDL_Log("Error purchasing item: %s.\n", chars);
+
+					StoreKit_AddTransactionCallback(transIDCString, idCString, "failed", callbackObj);
+				}
+			}
+
+			StoreKit_ReceiveTransactionsEndCallback(callbackObj);
+		}
+		).then([this](task<void> t)
+		{
+			try {
+				t.get();
+				// .get() didn't throw, so we succeeded.
+			}
+			catch (Platform::Exception^ exception) {
+				// handle error
+				char exChars[4096];
+				WinRTInAppConvertRTString(exception->ToString(), exChars, 4096);
+
+				SDL_Log("Error thrown from task purchasing an item: %s.\n", exChars);
+			}
+
+		});
+	}
+	else
+	{
+		SDL_Log("Store ID of token %s could not be found!\n", productId);
+	}
 }
 
 void WinRTInAppPurchase::WinRTInAppRestorePurchasedItems()
 {
+	// query app and add-on license status
 	appLicenseResult = WinRTGetStoreContext()->GetAppLicenseAsync();
 
 	create_task(appLicenseResult).then([this](StoreAppLicense^ lic) {
@@ -412,6 +415,7 @@ void WinRTInAppPurchase::WinRTInAppRestorePurchasedItems()
 
 		SDL_Log("List of active in app items size: %u\n", addOnLicSize);
 
+		// an add-on (durable) that is not (or no longer) valid will not appear in this list
 		for (IIterator<IKeyValuePair<String^, StoreLicense^>^>^ iter = lic->AddOnLicenses->First(); iter->HasCurrent; iter->MoveNext())
 		{
 			try
